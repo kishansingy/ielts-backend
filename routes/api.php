@@ -280,11 +280,11 @@ Route::middleware('auth:sanctum')->group(function () {
     // Mock Test routes for students
     Route::prefix('mock-tests')->group(function () {
         Route::get('/my-attempts', [App\Http\Controllers\MockTestController::class, 'myAttempts']);
+        Route::get('/attempts/{attemptId}/results', [App\Http\Controllers\MockTestController::class, 'getAttemptResults']);
+        Route::post('/attempts/{attemptId}/submit', [App\Http\Controllers\MockTestController::class, 'submitAttempt']);
         Route::get('/', [App\Http\Controllers\MockTestController::class, 'index']);
         Route::get('/{id}', [App\Http\Controllers\MockTestController::class, 'show']);
         Route::post('/{id}/start', [App\Http\Controllers\MockTestController::class, 'startAttempt']);
-        Route::post('/attempts/{attemptId}/submit', [App\Http\Controllers\MockTestController::class, 'submitAttempt']);
-        Route::get('/attempts/{attemptId}/results', [App\Http\Controllers\MockTestController::class, 'getAttemptResults']);
     });
 
     // AI Question Generation routes

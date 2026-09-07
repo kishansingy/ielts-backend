@@ -102,12 +102,13 @@ class MockTestController extends Controller
         $user = $request->user();
         $mockTest = MockTest::with(['sections'])->findOrFail($id);
         
-        // Allow all users to view any band level mock test
-        // No restriction based on user's band level
-        
-        // Load actual content for each section
+        // Load actual content for each section, including questions where applicable
         foreach ($mockTest->sections as $section) {
-            $section->load('content');
+            if (in_array($section->module_type, ['reading', 'listening'])) {
+                $section->load(['content.questions']);
+            } else {
+                $section->load('content');
+            }
         }
         
         return response()->json($mockTest);

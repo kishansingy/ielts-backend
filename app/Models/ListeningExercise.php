@@ -19,6 +19,9 @@ class ListeningExercise extends Model
         'created_by',
         'source',
     ];
+
+    protected $appends = ['audio_url'];
+
     protected $casts = [
         'duration' => 'integer',
     ];
@@ -79,10 +82,32 @@ class ListeningExercise extends Model
     }
 
     /**
-     * Get audio file URL
+     * Default fallback audio used when an exercise's own file is missing.
+     * Replace this path once real audio files are uploaded.
      */
-    public function getAudioUrlAttribute()
+    const FALLBACK_AUDIO = 'listening/audio/XperGRm0EKQHP7vRsFJUyvBZuVclkDTQAa5PocvB.mp3';
+
+    /**
+     * Get audio file URL.
+     * Returns the exercise's own file if it exists on disk,
+     * otherwise falls back to the default audio file.
+     */
+    public function getAudioUrlAttribute(): ?string
     {
-        return asset('storage/' . $this->audio_file_path);
+        // Try the exercise's own audio file first
+        if ($this->audio_file_path) {
+            $diskPath = storage_path('app/public/' . $this->audio_file_path);
+            if (file_exists($diskPath)) {
+                return asset('storage/' . $this->audio_file_path);
+            }
+        }
+
+        // Fall back to the default audio file
+        $fallbackPath = storage_path('app/public/' . self::FALLBACK_AUDIO);
+        if (file_exists($fallbackPath)) {
+            return asset('storage/' . self::FALLBACK_AUDIO);
+        }
+
+        return null;
     }
 }

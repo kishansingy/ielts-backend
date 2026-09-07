@@ -105,9 +105,9 @@ class ListeningPracticeController extends Controller
         }
         
         $request->validate([
-            'answers' => 'required|array',
-            'answers.*.question_id' => 'required|integer|exists:listening_questions,id',
-            'answers.*.user_answer' => 'required|string',
+            'answers' => 'nullable|array',
+            'answers.*.question_id' => 'required_with:answers|integer|exists:listening_questions,id',
+            'answers.*.user_answer' => 'required_with:answers|string',
             'time_spent' => 'required|integer|min:0',
         ]);
 
@@ -117,7 +117,7 @@ class ListeningPracticeController extends Controller
             $totalScore = 0;
             $results = [];
             
-            foreach ($request->answers as $answerData) {
+            foreach ($request->answers ?? [] as $answerData) {
                 $question = \App\Models\ListeningQuestion::find($answerData['question_id']);
                 
                 // Verify question belongs to the exercise in this attempt

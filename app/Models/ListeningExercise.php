@@ -20,7 +20,7 @@ class ListeningExercise extends Model
         'source',
     ];
 
-    protected $appends = ['audio_url'];
+    protected $appends = ['audio_url', 'use_tts'];
 
     protected $casts = [
         'duration' => 'integer',
@@ -94,12 +94,15 @@ class ListeningExercise extends Model
      */
     public function getAudioUrlAttribute(): ?string
     {
+        // No file → use browser TTS
+        if (!$this->audio_file_path) {
+            return null;
+        }
+
         // Try the exercise's own audio file first
-        if ($this->audio_file_path) {
-            $diskPath = storage_path('app/public/' . $this->audio_file_path);
-            if (file_exists($diskPath)) {
-                return asset('storage/' . $this->audio_file_path);
-            }
+        $diskPath = storage_path('app/public/' . $this->audio_file_path);
+        if (file_exists($diskPath)) {
+            return asset('storage/' . $this->audio_file_path);
         }
 
         // Fall back to the default audio file
@@ -109,5 +112,15 @@ class ListeningExercise extends Model
         }
 
         return null;
+    }
+
+    /**
+     * Tell the frontend to use browser TTS instead of an audio file.
+     */
+    public function getUseTtsAttribute(): bool
+    {
+        if (!$this->audio_file_path) return true;
+        $diskPath = storage_path('app/public/' . $this->audio_file_path);
+        return !file_exists($diskPath);
     }
 }

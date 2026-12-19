@@ -2,6 +2,7 @@
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AuthController;
 
 /*
@@ -89,6 +90,11 @@ Route::prefix('auth')->group(function () {
 
 // Protected routes
 Route::middleware('auth:sanctum')->group(function () {
+    // Self-service permanent account deletion (App Store Guideline 5.1.1(v))
+    Route::prefix('account')->group(function () {
+        Route::delete('/delete', [AccountController::class, 'destroy']);
+    });
+
     // Student routes
     Route::middleware('role:student')->prefix('student')->group(function () {
         // Reading practice routes

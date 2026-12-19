@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Mail\NewUserRegistered;
 use App\Services\FirebaseService;
 use App\Services\SmsService;
 use App\Services\LoginActivityService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
@@ -86,9 +88,19 @@ class AuthController extends Controller
             'country_code' => $request->country_code,
             'mobile' => $request->mobile,
             'password' => Hash::make($request->password),
-            'role' => $request->role ?? 'student', // Default to student
-            'mobile_verified_at' => now(), // Auto-verify since OTP is disabled
+            'role' => $request->role ?? 'student',
+            'mobile_verified_at' => now(),
         ]);
+
+        // Notify admin of new registration
+        $adminEmail = config('mail.admin_email', env('ADMIN_EMAIL'));
+        if ($adminEmail) {
+            try {
+                Mail::to($adminEmail)->send(new NewUserRegistered($user));
+            } catch (\Exception $e) {
+                \Log::error('Failed to send new user registration email: ' . $e->getMessage());
+            }
+        }
 
         return response()->json([
             'message' => 'Registration successful. Please login.',

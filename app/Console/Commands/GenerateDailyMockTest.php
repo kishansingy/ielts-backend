@@ -399,11 +399,12 @@ Return ONLY valid JSON:
 }";
 
         $data     = $this->parseJson($this->callAI($prompt));
+        $wordCount = str_word_count($data['audio_script'] ?? '');
         $exercise = ListeningExercise::create([
             'title'            => $data['title'] ?? "Listening - Test {$num} ({$bandKey})",
-            'audio_file_path'  => 'ai-generated/placeholder.mp3',
+            'audio_file_path'  => null, // null = browser TTS from transcript
             'transcript'       => $data['audio_script'],
-            'duration'         => 300,
+            'duration'         => max(60, (int) round(($wordCount / 130) * 60)),
             'difficulty_level' => $band['difficulty'],
             'band_level'       => $bandKey,
             'created_by'       => $adminId,

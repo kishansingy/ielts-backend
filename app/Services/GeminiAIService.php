@@ -329,7 +329,7 @@ Return ONLY valid JSON in this exact structure:
   \"module\": \"listening\",
   \"band_level\": \"{$bandLevel}\",
   \"title\": \"Listening exercise title\",
-  \"audio_script\": \"Full transcript of what would be heard\",
+  \"audio_script\": \"Full natural-speech transcript written as spoken dialogue or monologue. Write it exactly as a person would speak it aloud — use natural pacing, full sentences, contractions. It will be read by a text-to-speech engine so avoid special characters and use clear spoken English. Minimum 300 words.\",
   \"questions\": [
     {
       \"type\": \"multiple_choice\",
@@ -347,8 +347,9 @@ Return ONLY valid JSON in this exact structure:
 }
 
 Important:
+- audio_script must be natural spoken English — no bullet points, no markdown, no special symbols
 - Use ONLY the three question types listed above
-- For fill_blank, provide the exact answer text
+- For fill_blank, provide the exact answer text as it appears verbatim in the audio_script
 - Ensure authentic IELTS listening format
 - Appropriate difficulty for band {$bandLevel}";
     }
@@ -388,10 +389,41 @@ Important:
     }
 
     /**
+     * Validate generated questions against passage for accuracy
+     * Sends questions + passage back to Gemini for a second-pass correction
+     */
+    private function validateQuestionAnswers(string $passageText, array $questions): array
+    {
+        try {
+            $questionsJson = json_encode($questions);
+            $prompt = "You are an IELTS answer key validator. Given the passage below and a set of questions with answers, verify every answer is factually correct based ONLY on the passage text. If an answer is wrong, correct it. Return ONLY valid JSON array with the same structure but corrected correct_answer values where needed.\n\nPASSAGE:\n{$passageText}\n\nQUESTIONS:\n{$questionsJson}\n\nReturn ONLY the corrected JSON array, no explanation.";
+
+            $apiResponse = $this->callGeminiAPI($prompt, 0.1); // very low temp for accuracy
+            $text = $apiResponse['text'];
+
+            $jsonStart = strpos($text, '[');
+            $jsonEnd = strrpos($text, ']') + 1;
+            if ($jsonStart === false) return $questions;
+
+            $corrected = json_decode(substr($text, $jsonStart, $jsonEnd - $jsonStart), true);
+            return $corrected ?: $questions;
+        } catch (Exception $e) {
+            Log::warning('Answer validation pass failed, using original answers: ' . $e->getMessage());
+            return $questions;
+        }
+    }
+
+    /**
      * Save Reading content to database
      */
     private function saveReadingContent(array $data, string $bandLevel)
     {
+        // Run validation pass to correct AI-generated answers against the passage
+        $validatedQuestions = $this->validateQuestionAnswers(
+            $data['passage_text'],
+            $data['questions']
+        );
+
         // Create passage
         $passage = ReadingPassage::create([
             'title' => $data['passage_title'] ?? 'AI Generated Passage - Band ' . $bandLevel,
@@ -399,16 +431,15 @@ Important:
             'difficulty_level' => $this->mapBandToLevel($bandLevel),
             'band_level' => 'band' . $bandLevel,
             'time_limit' => 20,
-            'created_by' => 1, // System user
+            'created_by' => 1,
             'source' => 'ai_generated'
         ]);
 
-        // Create questions
+        // Create questions using validated answers
         $questions = collect();
-        foreach ($data['questions'] as $questionData) {
-            // Map AI question types to database enum values
+        foreach ($validatedQuestions as $questionData) {
             $questionType = $this->mapQuestionType($questionData['type']);
-            
+
             $question = Question::create([
                 'passage_id' => $passage->id,
                 'question_text' => $questionData['question'],
@@ -423,7 +454,8 @@ Important:
                     'model_used' => $this->model,
                     'module_type' => 'reading',
                     'source' => 'gemini',
-                    'original_type' => $questionData['type']
+                    'original_type' => $questionData['type'],
+                    'answer_validated' => true,
                 ]
             ]);
             $questions->push($question);
@@ -524,27 +556,33 @@ Important:
 
     /**
      * Save Listening content to database
+     * Audio is delivered via browser Web Speech TTS from the stored transcript.
      */
     private function saveListeningContent(array $data, string $bandLevel)
     {
-        // Create listening exercise
+        // Validate questions against the transcript for accuracy
+        $validatedQuestions = $this->validateQuestionAnswers(
+            $data['audio_script'],
+            $data['questions']
+        );
+
+        // audio_file_path = null means frontend uses Web Speech TTS from transcript
         $exercise = ListeningExercise::create([
             'title' => $data['title'] ?? 'AI Generated Listening - Band ' . $bandLevel,
-            'audio_file_path' => 'ai-generated/placeholder.mp3', // Placeholder - needs TTS integration
+            'audio_file_path' => null,
             'transcript' => $data['audio_script'],
-            'duration' => 300, // 5 minutes default
+            'duration' => $this->estimateAudioDuration($data['audio_script']),
             'difficulty_level' => $this->mapBandToLevel($bandLevel),
             'band_level' => 'band' . $bandLevel,
             'created_by' => 1,
             'source' => 'ai_generated'
         ]);
 
-        // Create questions
+        // Create questions with validated answers
         $questions = collect();
-        foreach ($data['questions'] as $questionData) {
-            // Map AI question types to database enum values
+        foreach ($validatedQuestions as $questionData) {
             $questionType = $this->mapQuestionType($questionData['type']);
-            
+
             $question = ListeningQuestion::create([
                 'listening_exercise_id' => $exercise->id,
                 'question_text' => $questionData['question'],
@@ -561,6 +599,15 @@ Important:
             'exercise' => $exercise,
             'questions' => $questions
         ];
+    }
+
+    /**
+     * Estimate audio duration from transcript word count (~130 words/min for natural speech)
+     */
+    private function estimateAudioDuration(string $transcript): int
+    {
+        $wordCount = str_word_count($transcript);
+        return max(60, (int) round(($wordCount / 130) * 60));
     }
 
     /**

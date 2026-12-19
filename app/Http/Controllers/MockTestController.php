@@ -177,18 +177,41 @@ class MockTestController extends Controller
     public function startAttempt(Request $request, $id)
     {
         $user = $request->user();
-        $mockTest = MockTest::findOrFail($id);
-        
-        // Allow all users to attempt any band level mock test
-        // No restriction based on user's band level
-        
+        $mockTest = MockTest::with('sections')->findOrFail($id);
+
         $attempt = MockTestAttempt::create([
             'user_id' => $user->id,
             'mock_test_id' => $mockTest->id,
             'started_at' => now(),
         ]);
-        
-        return response()->json($attempt);
+
+        // Build sequential section schedule (IDP order: Listening → Reading → Writing → Speaking)
+        $sectionOrder = ['listening', 'reading', 'writing', 'speaking'];
+        $sections = $mockTest->sections->sortBy(function ($s) use ($sectionOrder) {
+            return array_search($s->module_type, $sectionOrder) !== false
+                ? array_search($s->module_type, $sectionOrder)
+                : $s->order;
+        })->values();
+
+        $schedule = [];
+        $cumulativeSeconds = 0;
+        foreach ($sections as $section) {
+            $durationSecs = ($section->duration_minutes ?? 20) * 60;
+            $schedule[$section->id] = [
+                'module_type' => $section->module_type,
+                'unlocks_at_second' => $cumulativeSeconds,       // seconds from test start
+                'locks_at_second' => $cumulativeSeconds + $durationSecs,
+                'duration_minutes' => $section->duration_minutes ?? 20,
+            ];
+            $cumulativeSeconds += $durationSecs;
+        }
+
+        return response()->json([
+            'attempt' => $attempt,
+            'section_schedule' => $schedule,
+            'started_at' => $attempt->started_at->toISOString(),
+            'total_duration_minutes' => $mockTest->duration_minutes,
+        ]);
     }
 
     public function submitAttempt(Request $request, $attemptId)
@@ -198,7 +221,8 @@ class MockTestController extends Controller
         $validated = $request->validate([
             'answers' => 'nullable|array',
             'writing_response' => 'nullable|string',
-            'audio_recording' => 'nullable|string',
+            'speaking_transcript' => 'nullable|string|max:5000', // Real transcript from Web Speech API
+            'audio_recording' => 'nullable|string',              // Legacy base64 fallback
             'time_spent' => 'nullable|integer',
         ]);
         
@@ -286,25 +310,24 @@ class MockTestController extends Controller
         // AI evaluation for Speaking
         $speakingBand = 0;
         $speakingEvaluation = null;
-        $audioRecording = $validated['audio_recording'] ?? null;
-        if (!empty($audioRecording)) {
+        // Accept real transcript from Web Speech API (sent as speaking_transcript)
+        $speakingTranscript = $validated['speaking_transcript'] ?? ($validated['audio_recording'] ?? null);
+        if (!empty($speakingTranscript)) {
             try {
                 $geminiService = app(GeminiAIService::class);
-                // Since we have audio as base64, we evaluate based on a note about the recording
-                // In a full implementation, speech-to-text would provide the transcript
-                // For now, we send a placeholder transcript with audio metadata to get a meaningful score
-                $audioSize = strlen($audioRecording);
-                $estimatedDuration = round($audioSize / 8000); // rough estimate in seconds
-                $transcriptPlaceholder = "Audio recording submitted. Estimated duration: {$estimatedDuration} seconds. " .
-                    "Please evaluate based on the speaking prompt context. " .
-                    "The student has provided a spoken response to the IELTS speaking task.";
-                
-                $speakingEvaluation = $geminiService->evaluateSpeaking($transcriptPlaceholder, 2, $bandLevel);
-                $speakingBand = (float) ($speakingEvaluation['overall_band'] ?? 0);
+                // Only evaluate if it looks like real text (not base64)
+                $isRealTranscript = !preg_match('/^data:audio|^[A-Za-z0-9+\/]{100,}={0,2}$/', $speakingTranscript);
+
+                if ($isRealTranscript) {
+                    $speakingEvaluation = $geminiService->evaluateSpeaking($speakingTranscript, 2, $bandLevel);
+                    $speakingBand = (float) ($speakingEvaluation['overall_band'] ?? 0);
+                } else {
+                    // Legacy base64 audio fallback — heuristic only
+                    $speakingBand = $this->evaluateSpeaking($speakingTranscript);
+                }
             } catch (\Exception $e) {
                 Log::error('Mock test speaking AI evaluation failed: ' . $e->getMessage());
-                // Fallback to heuristic scoring
-                $speakingBand = $this->evaluateSpeaking($audioRecording);
+                $speakingBand = $this->evaluateSpeaking($speakingTranscript);
             }
         }
         

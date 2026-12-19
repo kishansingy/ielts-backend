@@ -19,36 +19,39 @@ class AdminController extends Controller
     {
         try {
             \Log::info('AdminController@getStudents called with params: ' . json_encode($request->all()));
-            
-            $query = Student::with('user');
 
-            // Filter by band level if provided
+            $query = User::where('role', 'student');
+
+            // Filter by band level
             if ($request->has('band_level') && $request->band_level) {
                 $query->where('band_level', $request->band_level);
             }
 
-            // Filter by school if provided
+            // Filter by school
             if ($request->has('school_name') && $request->school_name) {
                 $query->where('school_name', $request->school_name);
             }
 
             // Filter by active status
-            if ($request->has('is_active')) {
+            if ($request->has('is_active') && $request->is_active !== '') {
                 $query->where('is_active', $request->boolean('is_active'));
             }
 
             // Search by name or email
             if ($request->has('search') && $request->search) {
                 $search = $request->search;
-                $query->whereHas('user', function($q) use ($search) {
+                $query->where(function($q) use ($search) {
                     $q->where('name', 'like', "%{$search}%")
                       ->orWhere('email', 'like', "%{$search}%");
                 });
             }
 
-            $students = $query->orderBy('created_at', 'desc')->paginate($request->get('per_page', 15));
-            
-            \Log::info('Students query result: ' . $students->count() . ' students found');
+            $students = $query->withCount('attempts')
+                ->orderBy('created_at', 'desc')
+                ->select('id', 'name', 'email', 'band_level', 'school_name', 'is_active', 'created_at')
+                ->paginate($request->get('per_page', 15));
+
+            \Log::info('Students query result: ' . $students->total() . ' students found');
 
             return response()->json([
                 'success' => true,
@@ -133,11 +136,11 @@ class AdminController extends Controller
      */
     public function updateStudent(Request $request, $id)
     {
-        $student = Student::with('user')->findOrFail($id);
+        $user = User::students()->findOrFail($id);
 
         $request->validate([
             'name' => 'required|string|max:255',
-            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users')->ignore($student->user_id)],
+            'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
             'band_level' => 'required|in:band6,band7,band8,band9',
             'school_name' => 'nullable|string|max:255',
             'class_name' => 'nullable|string|max:255',
@@ -151,46 +154,19 @@ class AdminController extends Controller
             'is_active' => 'boolean'
         ]);
 
-        DB::beginTransaction();
-        try {
-            // Update user account
-            $student->user->update([
-                'name' => $request->name,
-                'email' => $request->email,
-                'is_active' => $request->get('is_active', $student->is_active)
-            ]);
+        $user->update([
+            'name' => $request->name,
+            'email' => $request->email,
+            'band_level' => $request->band_level,
+            'school_name' => $request->school_name,
+            'is_active' => $request->get('is_active', $user->is_active),
+        ]);
 
-            // Update student profile
-            $student->update([
-                'band_level' => $request->band_level,
-                'school_name' => $request->school_name,
-                'class_name' => $request->class_name,
-                'grade_level' => $request->grade_level,
-                'mobile_number' => $request->mobile_number,
-                'address' => $request->address,
-                'city' => $request->city,
-                'parent_name' => $request->parent_name,
-                'parent_email' => $request->parent_email,
-                'parent_mobile' => $request->parent_mobile,
-                'is_active' => $request->get('is_active', $student->is_active)
-            ]);
-
-            DB::commit();
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Student updated successfully',
-                'student' => $student->fresh()->load('user')
-            ]);
-        } catch (\Exception $e) {
-            DB::rollback();
-            \Log::error('Error updating student: ' . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'message' => 'Error updating student',
-                'error' => $e->getMessage()
-            ], 500);
-        }
+        return response()->json([
+            'success' => true,
+            'message' => 'Student updated successfully',
+            'student' => $user->fresh()
+        ]);
     }
 
     /**
